@@ -199,6 +199,9 @@ describe('first-party service plugin inventory and golden supervisor config', ()
       condition: 'VKVD_CONTAINER_RUNTIME=sysbox-runc',
     });
     expect(dockerd?.generatedSupervisorConfig?.config).toContain('[program:dockerd]');
+    const generatedDockerd = dockerEntrypoint.match(/cat > "\$conf_file" <<'EOF'\n([\s\S]*?)\nEOF/)?.[1];
+    expect(generatedDockerd).toBeDefined();
+    expect(dockerd?.generatedSupervisorConfig?.config).toBe(generatedDockerd);
     expect(dockerEntrypoint).toContain('write_dockerd_supervisor_config()');
     expect(dockerEntrypoint).toContain('local conf_dir="/etc/supervisor/conf.d"');
     expect(dockerEntrypoint).toContain('local legacy_plugin_conf_file="/etc/supervisor/conf.d/vd-generated/dockerd.conf"');

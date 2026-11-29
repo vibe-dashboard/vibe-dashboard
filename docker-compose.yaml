@@ -26,7 +26,9 @@ services:
     # Keep images, containers, and volumes in the persistent /var/lib/docker.
     tmpfs:
       - /run:rw,nosuid,nodev,mode=755
-    stop_grace_period: 2m
+    # Supervisor stops program groups sequentially before stopping dockerd.
+    # Cover the stock service budgets plus Docker's 90s allowance and margin.
+    stop_grace_period: 4m
     healthcheck:
       test: ["CMD", "/usr/local/bin/vkvd-healthcheck.sh"]
       interval: 30s
