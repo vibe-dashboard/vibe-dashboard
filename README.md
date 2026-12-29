@@ -182,8 +182,10 @@ The production and QA Compose files mount `/run` as tmpfs so Docker PID files,
 sockets, and containerd runtime state disappear on every container start.
 `/var/lib/docker` stays on the `docker-data` named volume. The entrypoint
 recreates runtime directories, and shutdown allows Docker 60 seconds to drain
-inside Supervisor's 90-second timeout and Compose's two-minute grace period.
-The healthcheck verifies Caddy and, in Sysbox mode, inner Docker access as
+inside Supervisor's 90-second timeout and Compose's four-minute grace period.
+Supervisor stops program groups sequentially; custom deployments with additional
+services must budget their stop timeouts plus Docker's allowance and margin.
+The healthcheck verifies the dashboard over HTTP through Caddy and, in Sysbox mode, inner Docker access as
 `vkuser`. An unhealthy result exposes failures; it does not itself restart the
 container.
 
@@ -199,6 +201,10 @@ VKVD_RESTART_CYCLES=3 ./scripts/smoke-sysbox-dind.sh
 ```
 
 This opt-in test alternates abrupt `SIGKILL` stops and graceful restarts, checks
-that `/run` is cleared while Docker data remains, and runs an inner container
-after each restart. It interrupts the selected workspace; leave
+that `/run` is cleared while an existing inner container and named-volume data
+remain, and checks workspace health after each restart. An inner workload stays
+running during each stop. Graceful cycles also require a clean outer exit,
+Docker's shutdown-complete log, and the workload's SIGTERM marker. Test resources
+are removed on exit, with cleanup instructions if Docker is unavailable.
+It interrupts the selected workspace; leave
 `VKVD_RESTART_CYCLES` unset for the normal startup smoke test.

@@ -1,8 +1,10 @@
 """Exercise the container healthcheck without a Docker host or root access."""
 import os
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import unittest
 
 
@@ -19,6 +21,10 @@ class HealthcheckTest(unittest.TestCase):
                         DOCKER_CONTEXT="unrelated-remote-context",
                         DOCKER_TLS_VERIFY="1")
         self.stub("supervisorctl", 'echo "caddy ${CADDY_STATE:-RUNNING}"; exit "${SUPERVISOR_EXIT:-0}"')
+        self.stub("curl", '''
+printf '%s\\n' "$*" > "$CALL_LOG.http"
+exit "${HTTP_EXIT:-0}"
+''')
         self.stub("runuser", '''
 test "$1 $2 $3" = '-u vkuser --' || exit 90
 shift 3
@@ -54,6 +60,47 @@ exit "${DOCKER_EXIT:-0}"
     def test_unavailable_or_inaccessible_docker_is_unhealthy(self):
         result = self.run_check(VKVD_CONTAINER_RUNTIME="sysbox-runc", DOCKER_EXIT="1")
         self.assertNotEqual(result.returncode, 0)
+
+    def test_http_checks_application_through_configured_caddy_port(self):
+        result = self.run_check(CADDY_PORT="3999", VKVD_CONTAINER_RUNTIME="runc")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = (self.root / "calls.http").read_text().strip()
+        self.assertEqual(args, "--fail --silent --show-error --noproxy * "
+                         "--connect-timeout 2 --max-time 4 --output /dev/null "
+                         "http://127.0.0.1:3999/")
+
+    def test_http_failure_or_timeout_is_unhealthy_despite_running_proxy(self):
+        for code in ["22", "28"]:
+            with self.subTest(curl_exit=code):
+                result = self.run_check(HTTP_EXIT=code, VKVD_CONTAINER_RUNTIME="sysbox-runc")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((self.root / "calls").exists())
+
+    def test_real_http_response_controls_readiness(self):
+        # Use actual curl against a local server: a running proxy/upstream that
+        # serves an HTTP error must not be reported healthy.
+        (self.root / "curl").unlink()
+        for status in [200, 503]:
+            with self.subTest(http_status=status):
+                class Handler(BaseHTTPRequestHandler):
+                    def do_GET(self):
+                        self.send_response(status)
+                        self.end_headers()
+
+                    def log_message(self, *_args):
+                        pass
+
+                with HTTPServer(("127.0.0.1", 0), Handler) as server:
+                    thread = threading.Thread(target=server.serve_forever,
+                                              kwargs={"poll_interval": 0.01})
+                    thread.start()
+                    try:
+                        result = self.run_check(CADDY_PORT=str(server.server_port),
+                                                VKVD_CONTAINER_RUNTIME="runc")
+                    finally:
+                        server.shutdown()
+                        thread.join()
+                self.assertEqual(result.returncode == 0, status == 200, result.stderr)
 
     def test_caddy_not_running_is_unhealthy(self):
         result = self.run_check(CADDY_STATE="FATAL")
